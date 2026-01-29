@@ -1,0 +1,255 @@
+groups:
+  # =============================================================================
+  # SOC Platform Alerts
+  # =============================================================================
+  - name: soc-platform
+    rules:
+      - alert: SOCAPIDown
+        expr: up{job="soc-api"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          team: soc
+        annotations:
+          summary: "SOC API is down"
+          description: "The Agentic SOC API has been unreachable for more than 1 minute."
+
+      - alert: HighAlertBacklog
+        expr: soc_alerts_pending_count > 100
+        for: 5m
+        labels:
+          severity: warning
+          team: soc
+        annotations:
+          summary: "High alert backlog detected"
+          description: "There are {{ $value }} pending alerts in the queue."
+
+      - alert: CriticalAlertUnacknowledged
+        expr: soc_critical_alerts_unacknowledged > 0
+        for: 15m
+        labels:
+          severity: critical
+          team: soc
+        annotations:
+          summary: "Critical alert unacknowledged"
+          description: "{{ $value }} critical alerts have been unacknowledged for 15+ minutes."
+
+      - alert: PlaybookExecutionFailed
+        expr: increase(soc_playbook_failures_total[5m]) > 3
+        for: 0m
+        labels:
+          severity: warning
+          team: soc
+        annotations:
+          summary: "Multiple playbook execution failures"
+          description: "{{ $value }} playbooks have failed in the last 5 minutes."
+
+      - alert: AgentUnhealthy
+        expr: soc_agent_health_status == 0
+        for: 2m
+        labels:
+          severity: warning
+          team: soc
+        annotations:
+          summary: "SOC Agent unhealthy"
+          description: "Agent {{ $labels.agent_name }} has been unhealthy for 2+ minutes."
+
+      - alert: HighAPILatency
+        expr: histogram_quantile(0.95, rate(soc_api_request_duration_seconds_bucket[5m])) > 2
+        for: 5m
+        labels:
+          severity: warning
+          team: soc
+        annotations:
+          summary: "High API latency detected"
+          description: "95th percentile API latency is {{ $value }}s (threshold: 2s)."
+
+      - alert: ThreatIntelFeedStale
+        expr: time() - soc_threat_intel_last_update_timestamp > 86400
+        for: 0m
+        labels:
+          severity: warning
+          team: soc
+        annotations:
+          summary: "Threat intelligence feed is stale"
+          description: "Feed {{ $labels.feed_name }} hasn't been updated in 24+ hours."
+
+      - alert: DetectionEngineOverloaded
+        expr: soc_detection_queue_size > 10000
+        for: 5m
+        labels:
+          severity: warning
+          team: soc
+        annotations:
+          summary: "Detection engine queue overloaded"
+          description: "Detection queue has {{ $value }} pending events."
+
+  # =============================================================================
+  # Infrastructure Alerts
+  # =============================================================================
+  - name: infrastructure
+    rules:
+      - alert: HighCPUUsage
+        expr: 100 - (avg by(instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100) > 85
+        for: 5m
+        labels:
+          severity: warning
+          team: infra
+        annotations:
+          summary: "High CPU usage on {{ $labels.instance }}"
+          description: "CPU usage is {{ $value | printf \"%.1f\" }}%"
+
+      - alert: HighMemoryUsage
+        expr: (1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100 > 90
+        for: 5m
+        labels:
+          severity: warning
+          team: infra
+        annotations:
+          summary: "High memory usage on {{ $labels.instance }}"
+          description: "Memory usage is {{ $value | printf \"%.1f\" }}%"
+
+      - alert: DiskSpaceLow
+        expr: (node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"}) * 100 < 10
+        for: 5m
+        labels:
+          severity: critical
+          team: infra
+        annotations:
+          summary: "Low disk space on {{ $labels.instance }}"
+          description: "Only {{ $value | printf \"%.1f\" }}% disk space remaining."
+
+      - alert: PostgresDown
+        expr: up{job="postgres"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          team: infra
+        annotations:
+          summary: "PostgreSQL is down"
+          description: "PostgreSQL database has been unreachable for more than 1 minute."
+
+      - alert: PostgresHighConnections
+        expr: pg_stat_database_numbackends / pg_settings_max_connections > 0.8
+        for: 5m
+        labels:
+          severity: warning
+          team: infra
+        annotations:
+          summary: "PostgreSQL high connection count"
+          description: "{{ $value | printf \"%.0f\" }}% of max connections in use."
+
+      - alert: RedisDown
+        expr: up{job="redis"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          team: infra
+        annotations:
+          summary: "Redis is down"
+          description: "Redis cache has been unreachable for more than 1 minute."
+
+      - alert: RedisHighMemory
+        expr: redis_memory_used_bytes / redis_memory_max_bytes > 0.9
+        for: 5m
+        labels:
+          severity: warning
+          team: infra
+        annotations:
+          summary: "Redis high memory usage"
+          description: "Redis is using {{ $value | printf \"%.0f\" }}% of max memory."
+
+      - alert: ElasticsearchDown
+        expr: up{job="elasticsearch"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          team: infra
+        annotations:
+          summary: "Elasticsearch is down"
+          description: "Elasticsearch has been unreachable for more than 1 minute."
+
+      - alert: ElasticsearchClusterRed
+        expr: elasticsearch_cluster_health_status{color="red"} == 1
+        for: 0m
+        labels:
+          severity: critical
+          team: infra
+        annotations:
+          summary: "Elasticsearch cluster status is RED"
+          description: "Elasticsearch cluster health is critical."
+
+      - alert: ElasticsearchClusterYellow
+        expr: elasticsearch_cluster_health_status{color="yellow"} == 1
+        for: 30m
+        labels:
+          severity: warning
+          team: infra
+        annotations:
+          summary: "Elasticsearch cluster status is YELLOW"
+          description: "Elasticsearch cluster has been in yellow state for 30+ minutes."
+
+      - alert: RabbitMQDown
+        expr: up{job="rabbitmq"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          team: infra
+        annotations:
+          summary: "RabbitMQ is down"
+          description: "RabbitMQ has been unreachable for more than 1 minute."
+
+      - alert: RabbitMQHighQueueDepth
+        expr: rabbitmq_queue_messages > 10000
+        for: 5m
+        labels:
+          severity: warning
+          team: infra
+        annotations:
+          summary: "RabbitMQ queue depth high"
+          description: "Queue {{ $labels.queue }} has {{ $value }} messages."
+
+  # =============================================================================
+  # Security Alerts
+  # =============================================================================
+  - name: security
+    rules:
+      - alert: HighFailedLogins
+        expr: increase(soc_failed_login_attempts_total[15m]) > 50
+        for: 0m
+        labels:
+          severity: warning
+          team: security
+        annotations:
+          summary: "High number of failed login attempts"
+          description: "{{ $value }} failed login attempts in the last 15 minutes."
+
+      - alert: SuspiciousAPIActivity
+        expr: increase(soc_api_suspicious_requests_total[5m]) > 10
+        for: 0m
+        labels:
+          severity: warning
+          team: security
+        annotations:
+          summary: "Suspicious API activity detected"
+          description: "{{ $value }} suspicious API requests in the last 5 minutes."
+
+      - alert: CertificateExpiringSoon
+        expr: (probe_ssl_earliest_cert_expiry - time()) / 86400 < 30
+        for: 0m
+        labels:
+          severity: warning
+          team: security
+        annotations:
+          summary: "SSL certificate expiring soon"
+          description: "Certificate expires in {{ $value | printf \"%.0f\" }} days."
+
+      - alert: CertificateExpired
+        expr: (probe_ssl_earliest_cert_expiry - time()) < 0
+        for: 0m
+        labels:
+          severity: critical
+          team: security
+        annotations:
+          summary: "SSL certificate has expired"
+          description: "Certificate for {{ $labels.instance }} has expired."

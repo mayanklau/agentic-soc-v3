@@ -1,0 +1,115 @@
+# Example Sigma Detection Rule
+# =============================
+# This is an example detection rule in Sigma format
+# Place your custom rules in this directory
+
+title: Suspicious PowerShell Encoded Command
+id: e8ef9f38-2d12-4c8d-80c1-37d75f4dcd67
+status: experimental
+description: Detects the execution of PowerShell with encoded command-line arguments
+author: SOC Platform Team
+date: 2024/01/15
+modified: 2024/01/15
+
+logsource:
+    category: process_creation
+    product: windows
+
+detection:
+    selection:
+        Image|endswith:
+            - '\powershell.exe'
+            - '\pwsh.exe'
+        CommandLine|contains:
+            - '-enc'
+            - '-EncodedCommand'
+            - '-e '
+    condition: selection
+
+fields:
+    - Image
+    - CommandLine
+    - ParentImage
+    - User
+
+falsepositives:
+    - Legitimate administrative scripts using encoded commands
+    - Software installation scripts
+    - Configuration management tools
+
+level: medium
+
+tags:
+    - attack.execution
+    - attack.t1059.001
+    - attack.defense_evasion
+    - attack.t1027
+
+---
+title: Potential Credential Dumping via LSASS
+id: 5d2c9a15-8c6f-4e7a-a123-456789abcdef
+status: stable
+description: Detects potential credential dumping by accessing LSASS process memory
+author: SOC Platform Team
+date: 2024/01/15
+
+logsource:
+    category: process_access
+    product: windows
+
+detection:
+    selection:
+        TargetImage|endswith: '\lsass.exe'
+        GrantedAccess|contains:
+            - '0x1010'
+            - '0x1038'
+            - '0x1410'
+            - '0x1438'
+    filter:
+        SourceImage|endswith:
+            - '\wmiprvse.exe'
+            - '\taskmgr.exe'
+            - '\procexp64.exe'
+            - '\procexp.exe'
+    condition: selection and not filter
+
+level: high
+
+tags:
+    - attack.credential_access
+    - attack.t1003.001
+
+---
+title: Suspicious Network Connection to Known C2 Port
+id: 7f8e9d0c-1a2b-3c4d-5e6f-7a8b9c0d1e2f
+status: experimental
+description: Detects network connections to commonly used C2 framework ports
+author: SOC Platform Team
+date: 2024/01/15
+
+logsource:
+    category: network_connection
+    product: windows
+
+detection:
+    selection:
+        DestinationPort:
+            - 4444  # Metasploit default
+            - 5555  # Common backdoor
+            - 8080  # HTTP proxy/C2
+            - 443   # HTTPS (contextual)
+            - 8443  # Alternative HTTPS
+        Initiated: true
+    filter:
+        DestinationIp|startswith:
+            - '10.'
+            - '172.16.'
+            - '192.168.'
+            - '127.'
+    condition: selection and not filter
+
+level: medium
+
+tags:
+    - attack.command_and_control
+    - attack.t1571

@@ -1,0 +1,121 @@
+global:
+  resolve_timeout: 5m
+  smtp_smarthost: 'smtp.example.com:587'
+  smtp_from: 'alertmanager@agentic-soc.local'
+  smtp_auth_username: 'alertmanager@agentic-soc.local'
+  smtp_auth_password: '${SMTP_PASSWORD}'
+
+  slack_api_url: '${SLACK_WEBHOOK_URL}'
+  pagerduty_url: 'https://events.pagerduty.com/v2/enqueue'
+
+templates:
+  - '/etc/alertmanager/templates/*.tmpl'
+
+route:
+  group_by: ['alertname', 'cluster', 'service']
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  receiver: 'default-receiver'
+  
+  routes:
+    # Critical alerts - immediate escalation
+    - match:
+        severity: critical
+      receiver: 'critical-receiver'
+      group_wait: 10s
+      repeat_interval: 1h
+      continue: true
+
+    # SOC team alerts
+    - match:
+        team: soc
+      receiver: 'soc-team'
+      group_by: ['alertname', 'agent_name']
+      
+    # Infrastructure alerts
+    - match:
+        team: infra
+      receiver: 'infra-team'
+      
+    # Security alerts
+    - match:
+        team: security
+      receiver: 'security-team'
+      group_wait: 10s
+
+receivers:
+  - name: 'default-receiver'
+    slack_configs:
+      - channel: '#soc-alerts'
+        send_resolved: true
+        title: '{{ template "slack.default.title" . }}'
+        text: '{{ template "slack.default.text" . }}'
+
+  - name: 'critical-receiver'
+    pagerduty_configs:
+      - service_key: '${PAGERDUTY_SERVICE_KEY}'
+        severity: critical
+        description: '{{ .CommonAnnotations.summary }}'
+        details:
+          firing: '{{ template "pagerduty.default.instances" .Alerts.Firing }}'
+          resolved: '{{ template "pagerduty.default.instances" .Alerts.Resolved }}'
+    slack_configs:
+      - channel: '#soc-critical'
+        send_resolved: true
+        color: '{{ if eq .Status "firing" }}danger{{ else }}good{{ end }}'
+        title: '🚨 CRITICAL: {{ .CommonAnnotations.summary }}'
+        text: '{{ .CommonAnnotations.description }}'
+    email_configs:
+      - to: 'soc-oncall@example.com'
+        send_resolved: true
+        headers:
+          Subject: '[CRITICAL] {{ .CommonAnnotations.summary }}'
+
+  - name: 'soc-team'
+    slack_configs:
+      - channel: '#soc-alerts'
+        send_resolved: true
+        color: '{{ if eq .Status "firing" }}warning{{ else }}good{{ end }}'
+        title: '{{ .CommonAnnotations.summary }}'
+        text: '{{ .CommonAnnotations.description }}'
+        actions:
+          - type: button
+            text: 'View in Grafana'
+            url: 'http://grafana:3000/d/soc-overview'
+          - type: button
+            text: 'Runbook'
+            url: 'https://wiki.example.com/runbooks/{{ .CommonLabels.alertname }}'
+
+  - name: 'infra-team'
+    slack_configs:
+      - channel: '#infra-alerts'
+        send_resolved: true
+        title: '{{ .CommonAnnotations.summary }}'
+        text: '{{ .CommonAnnotations.description }}'
+
+  - name: 'security-team'
+    slack_configs:
+      - channel: '#security-alerts'
+        send_resolved: true
+        color: 'danger'
+        title: '🔒 {{ .CommonAnnotations.summary }}'
+        text: '{{ .CommonAnnotations.description }}'
+    pagerduty_configs:
+      - service_key: '${PAGERDUTY_SECURITY_KEY}'
+        severity: '{{ .CommonLabels.severity }}'
+
+inhibit_rules:
+  # Inhibit warning alerts when critical is firing for same alertname
+  - source_match:
+      severity: 'critical'
+    target_match:
+      severity: 'warning'
+    equal: ['alertname', 'instance']
+    
+  # Don't alert on agent issues if API is down
+  - source_match:
+      alertname: 'SOCAPIDown'
+    target_match_re:
+      alertname: 'Agent.*'
+    equal: ['cluster']

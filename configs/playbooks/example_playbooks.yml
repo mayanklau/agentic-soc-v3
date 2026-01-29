@@ -1,0 +1,235 @@
+# Example SOC Playbook Configuration
+# ====================================
+# Place custom playbooks in this directory
+
+---
+id: pb-malware-containment-001
+name: Malware Containment Playbook
+version: "1.0.0"
+description: Automated containment workflow for confirmed malware infections
+author: SOC Platform Team
+created: 2024-01-15
+modified: 2024-01-15
+
+# Trigger conditions
+triggers:
+  - alert_type: malware_detected
+    severity: 
+      - critical
+      - high
+  - alert_type: ransomware_detected
+    severity: 
+      - critical
+      - high
+      - medium
+
+# Required conditions before execution
+preconditions:
+  - condition: alert.confirmed == true
+    message: "Alert must be confirmed before containment"
+  - condition: asset.type in ['workstation', 'server']
+    message: "Only applicable to endpoints"
+
+# Playbook steps
+steps:
+  - id: step-1
+    name: Isolate Endpoint
+    description: Network isolate the infected host
+    action: endpoint_isolate
+    provider: crowdstrike  # or sentinel_one, defender
+    parameters:
+      isolation_type: full
+      message: "Automated isolation due to malware detection"
+    timeout: 60
+    on_failure: continue
+    
+  - id: step-2
+    name: Collect Forensic Data
+    description: Gather volatile forensic data before further action
+    action: collect_forensics
+    parameters:
+      collect_memory: true
+      collect_processes: true
+      collect_network: true
+      collect_registry: true
+    timeout: 300
+    depends_on: [step-1]
+    
+  - id: step-3
+    name: Query Threat Intelligence
+    description: Enrich IOCs with threat intelligence
+    action: enrich_iocs
+    parameters:
+      providers:
+        - virustotal
+        - abuse_ipdb
+        - alienvault_otx
+      ioc_types:
+        - file_hash
+        - ip_address
+        - domain
+    timeout: 120
+    
+  - id: step-4
+    name: Create Investigation
+    description: Create investigation case for tracking
+    action: create_investigation
+    parameters:
+      title: "Malware Incident - {{ alert.host_name }}"
+      priority: high
+      assign_to: auto
+      link_alert: true
+    depends_on: [step-1, step-2, step-3]
+    
+  - id: step-5
+    name: Notify SOC Team
+    description: Send notifications to relevant teams
+    action: notify
+    parameters:
+      channels:
+        - type: slack
+          channel: "#soc-critical"
+          message: |
+            🚨 *Malware Containment Initiated*
+            Host: {{ alert.host_name }}
+            User: {{ alert.user }}
+            Malware: {{ alert.malware_name }}
+            Status: Isolated and under investigation
+        - type: pagerduty
+          severity: critical
+          summary: "Malware containment - {{ alert.host_name }}"
+    depends_on: [step-4]
+
+  - id: step-6
+    name: Block IOCs
+    description: Add malicious IOCs to blocklists
+    action: block_iocs
+    condition: step-3.result.malicious_iocs | length > 0
+    parameters:
+      iocs: "{{ step-3.result.malicious_iocs }}"
+      blocklist: enterprise_blocklist
+      duration: 30d
+    depends_on: [step-3]
+
+# Post-execution actions
+on_completion:
+  - action: update_alert
+    parameters:
+      status: investigating
+      notes: "Automated containment playbook executed"
+      
+  - action: log_execution
+    parameters:
+      include_metrics: true
+
+# Error handling
+on_error:
+  - action: notify
+    parameters:
+      channels:
+        - type: slack
+          channel: "#soc-alerts"
+          message: "⚠️ Playbook execution failed: {{ error.message }}"
+  - action: escalate
+    parameters:
+      to: soc_manager
+      reason: "Automated containment failed"
+
+# Playbook metadata
+metadata:
+  mitre_techniques:
+    - T1486  # Data Encrypted for Impact
+    - T1566  # Phishing
+  required_integrations:
+    - crowdstrike
+    - virustotal
+  estimated_duration: 10m
+  risk_level: low
+  requires_approval: false
+
+---
+id: pb-phishing-response-001  
+name: Phishing Email Response Playbook
+version: "1.0.0"
+description: Automated response workflow for reported phishing emails
+author: SOC Platform Team
+created: 2024-01-15
+
+triggers:
+  - source: email_gateway
+    event: phishing_reported
+  - source: user_report
+    event: suspicious_email
+
+steps:
+  - id: step-1
+    name: Extract Email Artifacts
+    action: parse_email
+    parameters:
+      extract:
+        - sender
+        - reply_to
+        - urls
+        - attachments
+        - headers
+        
+  - id: step-2
+    name: Analyze URLs
+    action: analyze_urls
+    parameters:
+      providers: [urlscan, virustotal, google_safe_browsing]
+      sandbox: true
+    depends_on: [step-1]
+    
+  - id: step-3
+    name: Analyze Attachments
+    action: sandbox_analysis
+    condition: step-1.result.attachments | length > 0
+    parameters:
+      sandbox_provider: any
+      timeout: 300
+    depends_on: [step-1]
+    
+  - id: step-4
+    name: Search for Similar Emails
+    action: email_search
+    parameters:
+      query:
+        sender: "{{ step-1.result.sender }}"
+        subject_similarity: 0.8
+      timeframe: 24h
+    depends_on: [step-1]
+    
+  - id: step-5
+    name: Quarantine Matching Emails
+    action: quarantine_emails
+    condition: step-2.result.verdict == 'malicious' or step-3.result.verdict == 'malicious'
+    parameters:
+      emails: "{{ step-4.result.matching_emails }}"
+    depends_on: [step-2, step-3, step-4]
+    
+  - id: step-6
+    name: Block Sender Domain
+    action: block_sender
+    condition: step-2.result.verdict == 'malicious'
+    parameters:
+      domain: "{{ step-1.result.sender_domain }}"
+      duration: 7d
+    depends_on: [step-2]
+    
+  - id: step-7
+    name: Notify Affected Users
+    action: notify_users
+    parameters:
+      users: "{{ step-4.result.affected_users }}"
+      template: phishing_awareness
+    depends_on: [step-4, step-5]
+
+metadata:
+  mitre_techniques:
+    - T1566.001  # Spearphishing Attachment
+    - T1566.002  # Spearphishing Link
+  required_integrations:
+    - email_gateway
+    - sandbox
+  estimated_duration: 15m
